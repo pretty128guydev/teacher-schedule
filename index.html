@@ -1,0 +1,572 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dynamic Calendar Component</title>
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Custom styles for better mobile experience */
+        @media (max-width: 768px) {
+            .calendar-container {
+                overflow-x: auto;
+                -webkit-overflow-scrolling: touch;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        // Type definitions (simplified for browser)
+        const LessonType = {
+            SCHEDULE: 'schedule',
+            BOOKED: 'booked',
+            BOOKED_BY_OTHER: 'bookedByOther'
+        };
+
+        // Sample data
+        const sampleLessons = [
+            {
+                id: 1,
+                type: LessonType.BOOKED,
+                start: new Date(2024, 0, 15, 9, 0),
+                end: new Date(2024, 0, 15, 10, 0),
+                student: 'John Doe'
+            },
+            {
+                id: 2,
+                type: LessonType.BOOKED_BY_OTHER,
+                start: new Date(2024, 0, 15, 14, 0),
+                end: new Date(2024, 0, 15, 15, 30),
+                student: 'Jane Smith'
+            },
+            {
+                id: 3,
+                type: LessonType.SCHEDULE,
+                start: new Date(2024, 0, 16, 10, 30),
+                end: new Date(2024, 0, 16, 11, 30),
+                student: 'Math Tutoring'
+            },
+            {
+                id: 4,
+                type: LessonType.BOOKED,
+                start: new Date(2024, 0, 17, 8, 0),
+                end: new Date(2024, 0, 17, 9, 0),
+                student: 'Alice Johnson'
+            },
+            {
+                id: 5,
+                type: LessonType.BOOKED_BY_OTHER,
+                start: new Date(2024, 0, 18, 15, 0),
+                end: new Date(2024, 0, 18, 16, 0),
+                student: 'Bob Wilson'
+            },
+            {
+                id: 6,
+                type: LessonType.SCHEDULE,
+                start: new Date(2024, 0, 19, 11, 0),
+                end: new Date(2024, 0, 19, 12, 0),
+                student: 'Science Review'
+            }
+        ];
+
+        // Calendar Component
+        const Calendar = ({ view, startDate, lessons, slotDuration = 30, onSlotSelect }) => {
+            const [currentStartDate, setCurrentStartDate] = React.useState(startDate);
+            const [isMobile, setIsMobile] = React.useState(false);
+
+            // Detect screen size
+            React.useEffect(() => {
+                const checkScreenSize = () => {
+                    setIsMobile(window.innerWidth < 768);
+                };
+                
+                checkScreenSize();
+                window.addEventListener('resize', checkScreenSize);
+                return () => window.removeEventListener('resize', checkScreenSize);
+            }, []);
+
+            // Determine effective view
+            const effectiveView = isMobile ? (view === 'week' ? 'day' : view) : view;
+
+            // Calculate days to show
+            const daysToShow = React.useMemo(() => {
+                switch (effectiveView) {
+                    case 'day': return 1;
+                    case '3days': return 3;
+                    case 'week': return 7;
+                    default: return 7;
+                }
+            }, [effectiveView]);
+
+            // Generate time slots
+            const timeSlots = React.useMemo(() => {
+                const slots = [];
+                for (let hour = 0; hour < 24; hour++) {
+                    for (let minute = 0; minute < 60; minute += slotDuration) {
+                        // Stop at 23:30 to avoid unnecessary gray slots
+                        if (hour === 23 && minute > 30) break;
+                        
+                        const start = new Date();
+                        start.setHours(hour, minute, 0, 0);
+                        const end = new Date(start.getTime() + slotDuration * 60000);
+                        slots.push({ start, end });
+                    }
+                }
+                return slots;
+            }, [slotDuration]);
+
+            // Generate days for current view
+            const viewDays = React.useMemo(() => {
+                const days = [];
+                for (let i = 0; i < daysToShow; i++) {
+                    const day = new Date(currentStartDate);
+                    day.setDate(currentStartDate.getDate() + i);
+                    days.push(day);
+                }
+                return days;
+            }, [currentStartDate, daysToShow]);
+
+            // Check if a time slot is booked
+            const isSlotBooked = (day, timeSlot) => {
+                const slotStart = new Date(day);
+                slotStart.setHours(timeSlot.start.getHours(), timeSlot.start.getMinutes(), 0, 0);
+                
+                const slotEnd = new Date(day);
+                slotEnd.setHours(timeSlot.end.getHours(), timeSlot.end.getMinutes(), 0, 0);
+
+                return lessons.find(lesson => {
+                    const lessonStart = new Date(lesson.start);
+                    const lessonEnd = new Date(lesson.end);
+                    
+                    return lessonStart < slotEnd && lessonEnd > slotStart;
+                }) || null;
+            };
+
+            // Check if this is the first slot of a multi-slot lesson
+            const isFirstSlotOfLesson = (day, timeSlot, lesson) => {
+                const slotStart = new Date(day);
+                slotStart.setHours(timeSlot.start.getHours(), timeSlot.start.getMinutes(), 0, 0);
+                
+                const lessonStart = new Date(lesson.start);
+                lessonStart.setHours(lessonStart.getHours(), lessonStart.getMinutes(), 0, 0);
+                
+                return slotStart.getTime() === lessonStart.getTime();
+            };
+
+            // Calculate how many slots this lesson spans
+            const getLessonSpan = (lesson) => {
+                const duration = lesson.end.getTime() - lesson.start.getTime();
+                return Math.round(duration / (slotDuration * 60000));
+            };
+
+            // Check if a slot should be completely hidden (part of a multi-slot lesson but not the first slot)
+            const shouldHideSlot = (day, timeSlot) => {
+                const lesson = isSlotBooked(day, timeSlot);
+                if (!lesson) return false;
+                
+                const slotStart = new Date(day);
+                slotStart.setHours(timeSlot.start.getHours(), timeSlot.start.getMinutes(), 0, 0);
+                
+                const lessonStart = new Date(lesson.start);
+                lessonStart.setHours(lessonStart.getHours(), lessonStart.getMinutes(), 0, 0);
+                
+                return slotStart.getTime() !== lessonStart.getTime();
+            };
+
+            // Check if an entire time slot should be hidden (covered by any multi-slot lesson)
+            const shouldHideTimeSlot = (timeSlot) => {
+                return viewDays.some(day => {
+                    const lesson = isSlotBooked(day, timeSlot);
+                    if (!lesson) return false;
+                    
+                    const slotStart = new Date(day);
+                    slotStart.setHours(timeSlot.start.getHours(), timeSlot.start.getMinutes(), 0, 0);
+                    
+                    const lessonStart = new Date(lesson.start);
+                    lessonStart.setHours(lessonStart.getHours(), lessonStart.getMinutes(), 0, 0);
+                    
+                    // Hide this time slot if it's covered by a lesson but not the first slot
+                    return slotStart.getTime() !== lessonStart.getTime();
+                });
+            };
+
+            // Check if time slot is in working hours
+            const isWorkingHours = (timeSlot) => {
+                const hour = timeSlot.start.getHours();
+                return hour >= 8 && hour < 20;
+            };
+
+            // Navigation functions
+            const navigateBack = () => {
+                const newDate = new Date(currentStartDate);
+                switch (effectiveView) {
+                    case 'day':
+                        newDate.setDate(currentStartDate.getDate() - 1);
+                        break;
+                    case '3days':
+                        newDate.setDate(currentStartDate.getDate() - 3);
+                        break;
+                    case 'week':
+                        newDate.setDate(currentStartDate.getDate() - 7);
+                        break;
+                }
+                setCurrentStartDate(newDate);
+            };
+
+            const navigateForward = () => {
+                const newDate = new Date(currentStartDate);
+                switch (effectiveView) {
+                    case 'day':
+                        newDate.setDate(currentStartDate.getDate() + 1);
+                        break;
+                    case '3days':
+                        newDate.setDate(currentStartDate.getDate() + 3);
+                        break;
+                    case 'week':
+                        newDate.setDate(currentStartDate.getDate() + 7);
+                        break;
+                }
+                setCurrentStartDate(newDate);
+            };
+
+            // Handle slot click
+            const handleSlotClick = (day, timeSlot) => {
+                const lesson = isSlotBooked(day, timeSlot);
+                
+                if (lesson?.type === LessonType.BOOKED_BY_OTHER) {
+                    return;
+                }
+                
+                if (lesson?.type === LessonType.BOOKED) {
+                    console.log('Booked slot clicked:', lesson);
+                    return;
+                }
+                
+                if (onSlotSelect && isWorkingHours(timeSlot)) {
+                    const slotStart = new Date(day);
+                    slotStart.setHours(timeSlot.start.getHours(), timeSlot.start.getMinutes(), 0, 0);
+                    
+                    const slotEnd = new Date(day);
+                    slotEnd.setHours(timeSlot.end.getHours(), timeSlot.end.getMinutes(), 0, 0);
+                    
+                    onSlotSelect({ start: slotStart, end: slotEnd });
+                }
+            };
+
+            // Get slot styling
+            const getSlotClasses = (day, timeSlot) => {
+                const lesson = isSlotBooked(day, timeSlot);
+                const isWorking = isWorkingHours(timeSlot);
+                
+                let baseClasses = "border border-gray-200 cursor-pointer transition-colors duration-150 hover:bg-gray-50";
+                
+                if (!isWorking) {
+                    return `${baseClasses} bg-gray-100 cursor-not-allowed`;
+                }
+                
+                if (lesson) {
+                    switch (lesson.type) {
+                        case LessonType.BOOKED:
+                            return `${baseClasses} bg-red-300 hover:bg-red-400 cursor-pointer`;
+                        case LessonType.BOOKED_BY_OTHER:
+                            return `${baseClasses} bg-red-200 cursor-not-allowed`;
+                        case LessonType.SCHEDULE:
+                            return `${baseClasses} bg-blue-200 hover:bg-blue-300`;
+                        default:
+                            return `${baseClasses} bg-green-200 hover:bg-green-300`;
+                    }
+                }
+                
+                return `${baseClasses} bg-green-200 hover:bg-green-300`;
+            };
+
+            // Format functions
+            const formatDate = (date) => {
+                return date.toLocaleDateString('en-US', { 
+                    weekday: 'short', 
+                    month: 'short', 
+                    day: 'numeric' 
+                });
+            };
+
+            const formatTime = (date) => {
+                return date.toLocaleTimeString('en-US', { 
+                    hour: '2-digit', 
+                    minute: '2-digit',
+                    hour12: false 
+                });
+            };
+
+            return (
+                <div className="w-full max-w-7xl mx-auto p-4">
+                    {/* Header with navigation */}
+                    <div className="flex items-center justify-between mb-6">
+                        <div className="flex items-center space-x-4">
+                            <button
+                                onClick={navigateBack}
+                                className="p-2 rounded-lg bg-gray-100 hover:bg-gray-200 transition-colors"
+                                aria-label="Previous period"
+                            >
+                                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
+                                </svg>
+                            </button>
+                            
+                            <h2 className="text-xl font-semibold text-gray-800">
+                                {effectiveView === 'day' && formatDate(viewDays[0])}
+                                {effectiveView === '3days' && `${formatDate(viewDays[0])} - ${formatDate(viewDays[2])}`}
+                                {effectiveView === 'week' && `Week of ${formatDate(viewDays[0])}`}
+                            </h2>
+                            
+                            <button
+                                onClick={navigateForward}
+                                className="p-2 rounded-lg bg-gray-100 hover:bg-gray-200 transition-colors"
+                                aria-label="Next period"
+                            >
+                                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                                </svg>
+                            </button>
+                        </div>
+                        
+                        <div className="text-sm text-gray-500">
+                            {isMobile ? 'Mobile' : 'Desktop'} - {effectiveView} view
+                        </div>
+                    </div>
+
+                    {/* Calendar Grid */}
+                    <div className="bg-white rounded-lg shadow-lg overflow-hidden calendar-container">
+                        <div 
+                            className="grid gap-px bg-gray-200"
+                            style={{
+                                gridTemplateColumns: `80px repeat(${daysToShow}, 1fr)`,
+                                gridTemplateRows: `40px repeat(${timeSlots.length}, 30px)`,
+                                minWidth: `${daysToShow * 120 + 80}px`,
+                                height: 'fit-content'
+                            }}
+                        >
+                            {/* Time header */}
+                            <div className="bg-gray-700 text-white flex items-center justify-center text-sm font-medium">
+                                Time
+                            </div>
+                            
+                            {/* Day headers */}
+                            {viewDays.map((day, index) => (
+                                <div key={index} className="bg-gray-600 text-white flex items-center justify-center text-sm font-medium">
+                                    {formatDate(day)}
+                                </div>
+                            ))}
+
+                            {/* Time slots and calendar cells */}
+                            {timeSlots.map((timeSlot, timeIndex) => {
+                                // Check if this entire time slot should be hidden
+                                const hideTimeSlot = shouldHideTimeSlot(timeSlot);
+                                
+                                // Skip rendering this time slot entirely if it should be hidden
+                                if (hideTimeSlot) {
+                                    return null;
+                                }
+                                
+                                return (
+                                    <React.Fragment key={timeIndex}>
+                                        {/* Time label */}
+                                        <div className="bg-gray-100 flex items-center justify-center text-xs text-gray-600 border-r border-gray-300">
+                                            {formatTime(timeSlot.start)}
+                                        </div>
+                                        
+                                        {/* Day cells for this time slot */}
+                                        {viewDays.map((day, dayIndex) => {
+                                            const lesson = isSlotBooked(day, timeSlot);
+                                            const isFirstSlot = lesson ? isFirstSlotOfLesson(day, timeSlot, lesson) : false;
+                                            
+                                            return (
+                                                <div
+                                                    key={`${timeIndex}-${dayIndex}`}
+                                                    className={getSlotClasses(day, timeSlot)}
+                                                    onClick={() => handleSlotClick(day, timeSlot)}
+                                                    title={lesson ? `${lesson.student || 'Booked'} - ${lesson.type}` : 'Available'}
+                                                    style={lesson && isFirstSlot ? {
+                                                        height: `${getLessonSpan(lesson) * 30 - 1}px`,
+                                                        display: 'flex',
+                                                        alignItems: 'center',
+                                                        justifyContent: 'center',
+                                                        position: 'relative',
+                                                        zIndex: 10,
+                                                        borderBottom: 'none'
+                                                    } : {}}
+                                                >
+                                                    {lesson && isFirstSlot && (
+                                                        <div className="p-1 text-xs text-center w-full">
+                                                            <div className="font-medium truncate">
+                                                                {lesson.student || 'Booked'}
+                                                            </div>
+                                                            <div className="text-xs opacity-75">
+                                                                {formatTime(lesson.start)} - {formatTime(lesson.end)}
+                                                            </div>
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            );
+                                        })}
+                                    </React.Fragment>
+                                );
+                            })}
+                        </div>
+                    </div>
+
+                    {/* Legend */}
+                    <div className="mt-6 flex flex-wrap items-center gap-4 text-sm">
+                        <span className="font-medium text-gray-700">Legend:</span>
+                        <div className="flex items-center gap-2">
+                            <div className="w-4 h-4 bg-green-200 rounded"></div>
+                            <span>Available</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                            <div className="w-4 h-4 bg-red-300 rounded"></div>
+                            <span>Booked by You</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                            <div className="w-4 h-4 bg-red-200 rounded"></div>
+                            <span>Booked by Others</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                            <div className="w-4 h-4 bg-blue-200 rounded"></div>
+                            <span>Scheduled</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                            <div className="w-4 h-4 bg-gray-100 rounded"></div>
+                            <span>Outside Hours</span>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        // Main App Component
+        const App = () => {
+            const [currentView, setCurrentView] = React.useState("week");
+            const [currentDate, setCurrentDate] = React.useState(new Date(2024, 0, 15));
+            const [lessons, setLessons] = React.useState(sampleLessons);
+
+            const handleSlotSelect = (slot) => {
+                const newLesson = {
+                    id: Date.now(),
+                    type: LessonType.BOOKED,
+                    start: slot.start,
+                    end: slot.end,
+                    student: 'New Student'
+                };
+                
+                setLessons(prev => [...prev, newLesson]);
+                console.log('Slot selected:', slot);
+            };
+
+            const handleViewChange = (view) => {
+                setCurrentView(view);
+            };
+
+            return (
+                <div className="min-h-screen bg-gray-50">
+                    <div className="container mx-auto py-8">
+                        <h1 className="text-3xl font-bold text-gray-800 mb-8 text-center">
+                            Dynamic Calendar Component
+                        </h1>
+                        
+                        {/* View Controls */}
+                        <div className="flex justify-center mb-6">
+                            <div className="bg-white rounded-lg shadow-md p-2 flex space-x-2">
+                                <button
+                                    onClick={() => handleViewChange('day')}
+                                    className={`px-4 py-2 rounded-md text-sm font-medium transition-colors ${
+                                        currentView === 'day'
+                                            ? 'bg-blue-500 text-white'
+                                            : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                                    }`}
+                                >
+                                    Day
+                                </button>
+                                <button
+                                    onClick={() => handleViewChange('3days')}
+                                    className={`px-4 py-2 rounded-md text-sm font-medium transition-colors ${
+                                        currentView === '3days'
+                                            ? 'bg-blue-500 text-white'
+                                            : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                                    }`}
+                                >
+                                    3 Days
+                                </button>
+                                <button
+                                    onClick={() => handleViewChange('week')}
+                                    className={`px-4 py-2 rounded-md text-sm font-medium transition-colors ${
+                                        currentView === 'week'
+                                            ? 'bg-blue-500 text-white'
+                                            : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                                    }`}
+                                >
+                                    Week
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* Calendar Component */}
+                        <Calendar
+                            view={currentView}
+                            startDate={currentDate}
+                            lessons={lessons}
+                            slotDuration={30}
+                            onSlotSelect={handleSlotSelect}
+                        />
+
+                        {/* Instructions */}
+                        <div className="mt-8 bg-white rounded-lg shadow-md p-6">
+                            <h2 className="text-xl font-semibold text-gray-800 mb-4">How to Use</h2>
+                            <div className="space-y-2 text-gray-600">
+                                <p>• <strong>Green slots:</strong> Available for booking - click to add a lesson</p>
+                                <p>• <strong>Red slots:</strong> Booked by you - click to view details</p>
+                                <p>• <strong>Light red slots:</strong> Booked by others - no interaction</p>
+                                <p>• <strong>Blue slots:</strong> Scheduled lessons</p>
+                                <p>• <strong>Gray slots:</strong> Outside working hours (8 AM - 8 PM)</p>
+                                <p>• <strong>Navigation:</strong> Use ← → buttons to move between periods</p>
+                                <p>• <strong>Responsive:</strong> View automatically adjusts on mobile devices</p>
+                            </div>
+                        </div>
+
+                        {/* Current Data Display */}
+                        <div className="mt-6 bg-white rounded-lg shadow-md p-6">
+                            <h2 className="text-xl font-semibold text-gray-800 mb-4">Current Lessons</h2>
+                            <div className="space-y-2">
+                                {lessons.map(lesson => (
+                                    <div key={lesson.id} className="flex items-center justify-between p-3 bg-gray-50 rounded-md">
+                                        <div>
+                                            <span className="font-medium">{lesson.student}</span>
+                                            <span className="ml-2 text-sm text-gray-500">
+                                                {lesson.start.toLocaleDateString()} {lesson.start.toLocaleTimeString()} - {lesson.end.toLocaleTimeString()}
+                                            </span>
+                                        </div>
+                                        <span className={`px-2 py-1 rounded-full text-xs font-medium ${
+                                            lesson.type === LessonType.BOOKED ? 'bg-red-100 text-red-800' :
+                                            lesson.type === LessonType.BOOKED_BY_OTHER ? 'bg-orange-100 text-orange-800' :
+                                            'bg-blue-100 text-blue-800'
+                                        }`}>
+                                            {lesson.type}
+                                        </span>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        // Render the app
+        ReactDOM.render(<App />, document.getElementById('root'));
+    </script>
+</body>
+</html>
